@@ -107,6 +107,7 @@ The server exposes the following tools via the Model Context Protocol:
         -   `jvmArguments` (array of strings, optional): JVM arguments for Gradle (e.g., `["-Xmx4g"]`).
         -   `environmentVariables` (object, optional): Environment variables for the build (e.g., `{"CI": "true"}`).
     -   **Output**: Formatted text response with execution summary, final status (`Success`/`Failure`), and combined stdout/stderr.
+        -   **Output Handling**: For outputs under 500 lines, the full output is returned in the response. For outputs exceeding 500 lines, the full output is written to files in `<buildDir>/tmp/gradle-mcp-server/` and a preview (first 50 + last 50 lines) is included in the response along with file paths. Use your MCP client's file reading capabilities to access the full output files if needed.
 
 3.  **`run_gradle_tests`**
     -   **Description**: Executes Gradle test tasks and returns results as a structured JSON hierarchy (Suite > Class > Test). Filters/truncates output lines by default, focusing on failures. Provides options to include output for passed tests and control log limits.

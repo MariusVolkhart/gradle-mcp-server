@@ -10,6 +10,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import me.gulya.gradle.mcp.config.logger
 import me.gulya.gradle.mcp.gradle.GradleService
+import me.gulya.gradle.mcp.gradle.OutputFileWriter
 import me.gulya.gradle.mcp.inputSchema
 
 class ExecuteTaskTool : GradleTool {
@@ -31,6 +32,12 @@ class ExecuteTaskTool : GradleTool {
         - A final `Status:` line indicating overall `Success` or `Failure`.
         - The combined standard output (stdout) and standard error (stderr) streams captured from the Gradle execution.
         - If the status is `Failure`, additional error details might be included.
+
+        **Output Handling:**
+        - For outputs under 500 lines: Full output returned in the response.
+        - For outputs exceeding 500 lines: Full output written to files in '<buildDir>/tmp/gradle-mcp-server/'.
+          A preview (first 50 + last 50 lines) is included in the response along with file paths.
+          Use the Read tool to access the full output files if needed.
 
         **Check the 'Status' line and carefully review the 'Build Output' section for build logs, warnings, and specific error messages.**
         Note: Executing tasks like 'build' can modify files in the project directory.
@@ -102,16 +109,44 @@ class ExecuteTaskTool : GradleTool {
         debug: Boolean,
         originalArgs: List<String> // Need original args to check for --stacktrace
     ): String {
+        // Write outputs to files if needed
+        val outputPreview = OutputFileWriter.writeOutputsIfNeeded(
+            projectPath = projectPath,
+            buildDirectory = result.buildDirectory,
+            tasks = config.tasks,
+            stdoutContent = result.output,
+            stderrContent = result.errorOutput
+        )
+
         val combinedOutput = buildString {
-            if (result.output.isNotBlank()) {
-                appendLine("--- Standard Output ---")
-                appendLine(result.output.trimEnd())
+            if (outputPreview.wasWrittenToFile) {
+                appendLine("=== Output Preview (Full output written to files) ===")
+                appendLine()
             }
-            if (result.errorOutput.isNotBlank()) {
-                appendLine("--- Standard Error ---")
-                appendLine(result.errorOutput.trimEnd())
+
+            val stdoutFormatted = formatStreamOutput(
+                outputPreview.stdoutPreview,
+                outputPreview.stdoutFilePath,
+                outputPreview.stdoutLineCount,
+                "Standard Output"
+            )
+
+            val stderrFormatted = formatStreamOutput(
+                outputPreview.stderrPreview,
+                outputPreview.stderrFilePath,
+                outputPreview.stderrLineCount,
+                "Standard Error"
+            )
+
+            if (stdoutFormatted != null) {
+                appendLine(stdoutFormatted)
             }
-            if (result.output.isBlank() && result.errorOutput.isBlank()) {
+
+            if (stderrFormatted != null) {
+                appendLine(stderrFormatted)
+            }
+
+            if (stdoutFormatted == null && stderrFormatted == null) {
                 appendLine("[No output captured from stdout or stderr]")
             }
         }.trim()
@@ -128,6 +163,15 @@ class ExecuteTaskTool : GradleTool {
                 }"
             )
             appendLine("Status: ${if (result.success) "Success" else "Failure"}")
+
+            // Add file paths if written
+            if (outputPreview.wasWrittenToFile) {
+                appendLine()
+                appendLine("=== Output Files ===")
+                outputPreview.stdoutFilePath?.let { appendLine("Standard Output: $it") }
+                outputPreview.stderrFilePath?.let { appendLine("Standard Error: $it") }
+            }
+
             appendLine()
             appendLine("=== Build Output ===")
             appendLine(combinedOutput)
@@ -144,6 +188,29 @@ class ExecuteTaskTool : GradleTool {
                 }
             }
         }.trimIndent()
+    }
+
+    /**
+     * Formats a single stream (stdout or stderr) for output display.
+     * Returns null if the preview is blank, otherwise returns formatted string.
+     */
+    private fun formatStreamOutput(
+        preview: String?,
+        filePath: String?,
+        lineCount: Int,
+        streamName: String
+    ): String? {
+        if (preview.isNullOrBlank()) return null
+
+        return buildString {
+            appendLine("--- $streamName ---")
+            if (filePath != null) {
+                appendLine("[$lineCount lines total - showing first/last 50 lines]")
+                appendLine("[Full output: $filePath]")
+                appendLine()
+            }
+            append(preview.trimEnd())
+        }
     }
 
     private fun formatSetupError(

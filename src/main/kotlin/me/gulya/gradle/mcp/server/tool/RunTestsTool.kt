@@ -240,7 +240,7 @@ class RunTestsTool : GradleTool {
                  }
 
                  if (debug) { logFullGradleOutput(gradleStdOutStream, gradleStdErrStream) }
-                 GradleService.BuildResult(success, "", "", buildException)
+                 GradleService.BuildResult(success, "", "", null, buildException)
             }
 
             // --- Prepare and Return Response ---

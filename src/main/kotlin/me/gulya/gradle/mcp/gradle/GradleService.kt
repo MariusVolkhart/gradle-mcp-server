@@ -7,6 +7,7 @@ import org.gradle.tooling.GradleConnector
 import org.gradle.tooling.ProjectConnection
 import org.gradle.tooling.events.OperationType
 import org.gradle.tooling.events.ProgressListener
+import org.gradle.tooling.model.GradleProject
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.charset.StandardCharsets
@@ -79,6 +80,23 @@ class GradleService {
         }
     }
 
+    /**
+     * Fetches the build directory for a Gradle project.
+     * Returns null if the directory cannot be determined.
+     *
+     * @param connection The active GradleConnection.
+     * @return The build directory File, or null if fetching fails.
+     */
+    fun fetchBuildDirectory(connection: ProjectConnection): File? {
+        return try {
+            val gradleProject = fetchModel(connection, GradleProject::class.java)
+            gradleProject.buildDirectory
+        } catch (e: Exception) {
+            log.warn("Failed to fetch build directory from GradleProject model", e)
+            null
+        }
+    }
+
     data class BuildExecutionConfig(
         val tasks: List<String>,
         val arguments: List<String> = emptyList(),
@@ -91,6 +109,7 @@ class GradleService {
         val success: Boolean,
         val output: String,
         val errorOutput: String,
+        val buildDirectory: File? = null,
         val exception: Throwable? = null
     )
 
@@ -102,6 +121,9 @@ class GradleService {
      * @return A BuildResult containing success status, output, and any exception.
      */
     fun executeBuild(connection: ProjectConnection, config: BuildExecutionConfig): BuildResult {
+        // Fetch build directory before execution
+        val buildDir = fetchBuildDirectory(connection)
+
         val buildLauncher = connection.newBuild()
             .forTasks(*config.tasks.toTypedArray())
             .withArguments(*config.arguments.toTypedArray())
@@ -152,6 +174,7 @@ class GradleService {
             success = success,
             output = output,
             errorOutput = errorOutput,
+            buildDirectory = buildDir,
             exception = buildException
         )
     }

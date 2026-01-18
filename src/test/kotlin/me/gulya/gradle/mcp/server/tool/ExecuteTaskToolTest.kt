@@ -11,13 +11,17 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
 import strikt.api.expectThat
 import strikt.assertions.contains
 import strikt.assertions.containsIgnoringCase
 import strikt.assertions.isA
 import strikt.assertions.isFalse
+import strikt.assertions.isGreaterThan
+import strikt.assertions.isLessThan
 import strikt.assertions.isNotNull
+import strikt.assertions.isTrue
 
 class ExecuteTaskToolTest : BaseGradleToolIntegrationTest() {
 
@@ -196,5 +200,99 @@ class ExecuteTaskToolTest : BaseGradleToolIntegrationTest() {
         // Check for a common test failure indicator in the output/error
         expectThat(responseText).contains("BUILD FAILED") // Gradle's overall failure message
         expectThat(responseText).contains("There were failing tests") // Test task specific failure message
+    }
+
+    @Nested
+    inner class OutputThreshold {
+
+        @Test
+        fun `should return inline output when below output threshold`() = runTest {
+            // Test with --info flag which produces output below 500-line threshold
+            val request = createRequest(
+                tasks = listOf("build"),
+                arguments = listOf("--info")
+            )
+            val result = tool.execute(request, gradleService, false)
+            val responseText = extractText(result)
+
+            // Verify output is inline (not written to files)
+            expectThat(responseText).describedAs("Response should NOT contain output files section")
+                .not().contains("=== Output Files ===")
+
+            // Verify inline output is present
+            expectThat(responseText).describedAs("Should contain inline build output")
+                .contains("=== Build Output ===")
+        }
+
+        @Test
+        fun `should write files and return preview when exceeding output threshold`() = runTest {
+            // Test with --debug flag which produces output exceeding 500-line threshold
+            val request = createRequest(
+                tasks = listOf("build"),
+                arguments = listOf("--debug")
+            )
+            val result = tool.execute(request, gradleService, false)
+            val responseText = extractText(result)
+
+            // Verify output files section is present
+            expectThat(responseText).describedAs("Response should contain output files section for debug output")
+                .contains("=== Output Files ===")
+
+            // Extract file path and verify it exists
+            val stdoutPathRegex = """Standard Output: (.+\.txt)""".toRegex()
+            val stdoutMatch = stdoutPathRegex.find(responseText)
+            expectThat(stdoutMatch).describedAs("Should contain stdout file path").isNotNull()
+
+            if (stdoutMatch != null) {
+                val filePath = stdoutMatch.groupValues[1]
+                val file = java.io.File(filePath)
+
+                // Verify file exists
+                expectThat(file.exists()).describedAs("Output file should exist").isTrue()
+
+                // Verify file contains full output (>500 lines)
+                val fileLineCount = file.readLines().size
+                expectThat(fileLineCount).describedAs("File should contain large debug output")
+                    .isGreaterThan(500)
+
+                // Verify preview in response is truncated (approximately 150 lines: 50 first + marker + 50 last + metadata)
+                val previewSection = responseText.substringAfter("=== Build Output ===")
+                    .substringBefore("=== Output Files ===")
+                val previewLineCount = previewSection.trim().lines().size
+                expectThat(previewLineCount).describedAs("Preview should be truncated")
+                    .isLessThan(200)  // Should be roughly 150 lines, but allow some flexibility
+            }
+        }
+
+        @Test
+        fun `should include line counts in preview header`() = runTest {
+            // Test with --debug flag which produces files with preview
+            val request = createRequest(
+                tasks = listOf("build"),
+                arguments = listOf("--debug")
+            )
+            val result = tool.execute(request, gradleService, false)
+            val responseText = extractText(result)
+
+            // Verify preview contains truncation information
+            expectThat(responseText).describedAs("Preview should contain truncation marker")
+                .contains("Output truncated")
+
+            // Verify output files section shows file path with line information
+            val stdoutPathRegex = """Standard Output: (.+\.txt)""".toRegex()
+            val stdoutMatch = stdoutPathRegex.find(responseText)
+            expectThat(stdoutMatch).describedAs("Should contain stdout file path").isNotNull()
+
+            if (stdoutMatch != null) {
+                val filePath = stdoutMatch.groupValues[1]
+                val file = java.io.File(filePath)
+
+                // Verify the truncation message mentions line counts
+                val previewSection = responseText.substringAfter("=== Build Output ===")
+                expectThat(previewSection).describedAs("Preview should mention showing first and last lines")
+                    .containsIgnoringCase("first")
+                    .containsIgnoringCase("last")
+            }
+        }
     }
 }
